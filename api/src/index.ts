@@ -1,28 +1,31 @@
 import express from 'express';
+import { createServer } from 'http';
+import { Server } from 'socket.io';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import { Pool } from 'pg';
-import { createClient } from 'redis';
+import Redis from 'ioredis';
 
 dotenv.config();
 
 const app = express();
+const httpServer = createServer(app);
+const io = new Server(httpServer, {
+  cors: { origin: 'http://localhost:5173' }
+});
+
 app.use(cors());
 app.use(express.json());
 
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const redis = createClient({ url: process.env.REDIS_URL });
+const redis = new Redis(process.env.REDIS_URL || 'redis://localhost:6379');
 
 app.get('/api/health', async (_req, res) => {
   try {
-    const dbRes = await pool.query('SELECT NOW()');
     await redis.set('last_health_check', new Date().toISOString());
     const cached = await redis.get('last_health_check');
 
     res.json({
       status: 'ok',
       nodeVersion: process.version,
-      postgresTime: dbRes.rows.now,
       redisCheck: cached,
     });
   } catch (err) {
@@ -30,10 +33,11 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
-const start = async () => {
-  await redis.connect();
-  const port = process.env.PORT || 4000;
-  app.listen(port, () => console.log(`Backend running on http://localhost:${port}`));
-};
+io.on('connection', (socket) => {
+  console.log('Client connected:', socket.id);
+});
 
-start();
+const port = process.env.PORT || 4000;
+httpServer.listen(port, () => {
+  console.log(`API & Socket.IO running on http://localhost:${port}`);
+});
